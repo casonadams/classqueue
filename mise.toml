@@ -1,0 +1,26 @@
+[tools]
+"github:longbridge/nsh" = "0.10.1"
+"cargo:wasm-bindgen-cli" = "0.2.129"
+
+[tasks.extension]
+description = "Package the unpacked Chrome extension"
+run = '''
+LLVM=/opt/homebrew/opt/llvm/bin
+if [ -x "$LLVM/clang" ]; then CLANG="$LLVM/clang"; AR="$LLVM/llvm-ar"; else CLANG=clang; AR=llvm-ar; fi
+CC_wasm32_unknown_unknown="${CC_wasm32_unknown_unknown:-$CLANG}" \
+AR_wasm32_unknown_unknown="${AR_wasm32_unknown_unknown:-$AR}" \
+  nsh package --target web --out dist
+node scripts/package.mjs
+'''
+
+[tasks.zip]
+description = "Archive the built Chrome extension"
+run = '''
+cd dist/ClassQueue
+zip -qr -FS ../classqueue.zip . -x '*.gz' '*.br'
+unzip -tq ../classqueue.zip
+'''
+
+[tasks.check]
+description = "Check Rust formatting, lint and tests"
+run = "cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test"

@@ -1,0 +1,158 @@
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+pub type Progress = BTreeMap<String, Lane>;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub enum Lane {
+    #[default]
+    Next,
+    Working,
+    TurnedIn,
+}
+
+impl Lane {
+    pub const ALL: [Self; 3] = [Self::Next, Self::Working, Self::TurnedIn];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Next => "Do Next",
+            Self::Working => "Working On",
+            Self::TurnedIn => "Turned In",
+        }
+    }
+}
+
+pub fn lane(entry: &Assignment, progress: &Progress) -> Lane {
+    progress.get(&entry.key).copied().unwrap_or_default()
+}
+
+pub fn recommendation<'a>(
+    entries: &'a [Assignment],
+    progress: &Progress,
+) -> Option<&'a Assignment> {
+    entries
+        .iter()
+        .find(|entry| lane(entry, progress) == Lane::Working)
+        .or_else(|| {
+            entries
+                .iter()
+                .find(|entry| entry.missing && lane(entry, progress) == Lane::Next)
+        })
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Board {
+    #[serde(default)]
+    pub targets: BTreeMap<String, String>,
+    pub focused_course: Option<String>,
+    pub snapshot: Option<Snapshot>,
+    #[serde(default)]
+    pub progress: Progress,
+}
+
+#[derive(Deserialize)]
+pub struct Snapshot {
+    #[serde(default)]
+    pub courses: Vec<Course>,
+    pub assignments: Vec<Assignment>,
+}
+
+#[derive(Deserialize)]
+pub struct Course {
+    #[serde(default)]
+    pub categories: Vec<Category>,
+    #[serde(default, rename = "courseId")]
+    pub course_id: Option<String>,
+    pub name: String,
+    pub grade: String,
+    pub percent: String,
+}
+
+#[derive(Deserialize)]
+pub struct Category {
+    pub name: String,
+    pub earned: f64,
+    pub possible: f64,
+    pub weight: Option<f64>,
+}
+
+#[derive(Deserialize)]
+pub struct Assignment {
+    pub category: Option<String>,
+    #[serde(default, rename = "courseId")]
+    pub course_id: Option<String>,
+    pub key: String,
+    pub title: String,
+    #[serde(default)]
+    pub course: String,
+    pub due: String,
+    pub points: String,
+    pub missing: bool,
+}
+
+impl Assignment {
+    pub fn scope(&self) -> &str {
+        self.course_id.as_deref().unwrap_or(&self.course)
+    }
+}
+
+impl Course {
+    pub fn scope(&self) -> &str {
+        self.course_id.as_deref().unwrap_or(&self.name)
+    }
+
+    pub fn grade_label(&self) -> &str {
+        let grade = self.grade.trim();
+        match grade.as_bytes() {
+            [.., b'A'..=b'F', b'+' | b'-'] => &grade[grade.len() - 2..],
+            _ => grade,
+        }
+    }
+
+    pub fn percent_label(&self) -> String {
+        self.percent.split_whitespace().collect()
+    }
+}
+
+pub fn class_assignments<'a>(sorted: &'a [Assignment], course: Option<&str>) -> &'a [Assignment] {
+    let Some(course) = course else { return sorted };
+    let start = sorted.partition_point(|entry| entry.scope() < course);
+    let len = sorted[start..].partition_point(|entry| entry.scope() == course);
+    &sorted[start..start + len]
+}
+
+pub fn actionable(entry: &Assignment, progress: &Progress) -> bool {
+    entry.missing
+        || lane(entry, progress) != Lane::Next
+        || entry
+            .points
+            .split_once('/')
+            .and_then(|(earned, _)| score(earned))
+            .is_none()
+}
+
+pub fn display_points(raw: &str) -> String {
+    let Some((earned, possible)) = raw.trim().split_once('/') else {
+        return "Points possible unknown".into();
+    };
+    let normalized = possible.trim().to_ascii_lowercase();
+    let possible = normalized
+        .strip_suffix("points")
+        .or_else(|| normalized.strip_suffix("pts."))
+        .or_else(|| normalized.strip_suffix("pts"))
+        .unwrap_or(&normalized);
+    let Some(possible) = score(possible).filter(|value| *value >= 0.0) else {
+        return "Points possible unknown".into();
+    };
+    match score(earned) {
+        Some(earned) => format!("{earned} / {possible} pts"),
+        None => format!("{possible} pts possible"),
+    }
+}
+
+fn score(text: &str) -> Option<f64> {
+    let value: f64 = text.trim().replace(',', "").parse().ok()?;
+    value.is_finite().then_some(value)
+}

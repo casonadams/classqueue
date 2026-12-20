@@ -1,0 +1,112 @@
+import { origin, isGrades } from "./skyward.mjs";
+
+function updateTime(capturedAt) {
+  const time = document.getElementById("freshness");
+  const date = new Date(capturedAt);
+  if (!Number.isFinite(date.valueOf())) {
+    time.textContent = "Not synced yet";
+    return;
+  }
+  time.dateTime = date.toISOString();
+  time.title = date.toLocaleString();
+  const minutes = Math.max(0, Math.floor((Date.now() - date) / 60000));
+  const age = minutes < 1 ? "just now" : minutes < 60 ? `${minutes}m ago`
+    : minutes < 1440 ? `${Math.floor(minutes / 60)}h ago` : `${Math.floor(minutes / 1440)}d ago`;
+  time.textContent = `Synced ${age}`;
+}
+
+async function openSkyward(tab) {
+  const tabs = await chrome.tabs.query({ windowId: tab.windowId, url: `${origin}/*` });
+  const grades = tabs.find(t => isGrades(t.url));
+  if (grades) return chrome.tabs.update(grades.id, { active: true });
+  if (!tab.url?.startsWith(`${origin}/`)) {
+    if (tabs.length) return chrome.tabs.update(tabs[0].id, { active: true });
+    return chrome.tabs.create({ windowId: tab.windowId, url: origin });
+  }
+  const [{ result }] = await chrome.scripting.executeScript({
+    target: { tabId: tab.id },
+    func: () => {
+      const grading = Array.from(document.links).find(a => a.origin === location.origin &&
+        a.getClientRects().length && a.innerText.trim() === "Grading");
+      grading?.click();
+      return Boolean(grading);
+    },
+  });
+  if (!result) await chrome.storage.session.set({ notice: "guidance" });
+}
+
+export function mountToolbar(snapshot, clearReport) {
+  const sync = document.getElementById("sync");
+  const feedback = document.getElementById("feedback");
+  const settings = document.getElementById("settings");
+  const clear = document.getElementById("clear");
+  const options = document.getElementById("options");
+  const instructions = "In Skyward, choose Home (the house icon), then Grading. Stay on the class list.";
+  const missed = snapshot?.pending?.map(c => c.name).join(", ");
+  let version = 0;
+
+  async function refresh() {
+    const current = ++version;
+    const [[tab], { notice, reading }] = await Promise.all([
+      chrome.tabs.query({ currentWindow: true, active: true }),
+      chrome.storage.session.get(["notice", "reading"]),
+    ]);
+    if (current !== version || !tab) return;
+    const busy = notice === "syncing";
+    const ready = isGrades(tab.url);
+    const skyward = tab.url?.startsWith(`${origin}/`);
+    sync.disabled = clear.disabled = busy;
+    sync.dataset.mode = busy || ready ? "sync" : "open";
+    const label = busy ? "Syncing" : ready ? (notice === "failed" || missed ? "Retry" : "Sync")
+      : skyward ? "Find Grades" : "Open Skyward";
+    sync.querySelector("span").textContent = label;
+    sync.title = ready ? "Sync all classes for the selected student" : label;
+    feedback.dataset.busy = busy;
+    feedback.textContent = busy
+      ? `${reading ? `Reading class ${reading.current} of ${reading.total}` : "Finding classes"}. Keep Grades open.`
+      : notice === "failed" ? `Couldn't read ${missed || "Grades"}. ${snapshot ? "Saved grades kept. " : ""}Check your Skyward sign-in and retry.`
+      : ready && notice === "selectStudent" ? "Select one student at the top of Grades, then sync again."
+      : notice === "noReport" && ready ? "No reports found. Check the student and grading period, then sync again."
+      : notice === "guidance" && skyward && !ready ? instructions
+      : missed ? `Not updated: ${missed}. Any saved scores for these classes are older. Retry from Grades.`
+      : "";
+  }
+
+  function showError() {
+    feedback.dataset.busy = false;
+    feedback.textContent = "Can't reach Skyward. Open Grading in Alpine Skyward and try again.";
+  }
+  sync.onclick = async () => {
+    settings.hidden = true;
+    options.setAttribute("aria-expanded", "false");
+    sync.disabled = true;
+    try {
+      const [tab] = await chrome.tabs.query({ currentWindow: true, active: true });
+      if (isGrades(tab.url)) {
+        const accepted = await chrome.runtime.sendMessage({ type: "sync", tabId: tab.id, retry: Boolean(missed) });
+        if (!accepted) throw new Error("Sync unavailable");
+      } else {
+        await openSkyward(tab);
+      }
+      await refresh();
+    } catch {
+      sync.disabled = false;
+      showError();
+    }
+  };
+  options.onclick = () => {
+    settings.hidden = !settings.hidden;
+    options.setAttribute("aria-expanded", String(!settings.hidden));
+  };
+  clear.hidden = !snapshot;
+  clear.onclick = () => clearReport().catch(() => { feedback.textContent = "Could not clear this report."; });
+  const refreshToolbar = () => refresh().catch(showError);
+  chrome.tabs.onActivated.addListener(refreshToolbar);
+  chrome.tabs.onUpdated.addListener((_, change, tab) => {
+    if (tab.active && (change.url || change.status === "complete")) refreshToolbar();
+  });
+  chrome.storage.session.onChanged.addListener(refreshToolbar);
+  updateTime(snapshot?.capturedAt);
+  if (snapshot) setInterval(() => updateTime(snapshot.capturedAt), 30000);
+  refreshToolbar();
+}

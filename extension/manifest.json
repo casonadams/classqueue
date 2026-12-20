@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "ClassQueue",
+  "version": "0.1.0",
+  "description": "Plan assignments from Alpine Skyward in a local side panel.",
+  "minimum_chrome_version": "116",
+  "permissions": ["scripting", "sidePanel", "storage"],
+  "host_permissions": ["https://skyq.alpinedistrict.org/*"],
+  "background": { "service_worker": "worker.mjs", "type": "module" },
+  "side_panel": { "default_path": "index.html" },
+  "icons": {
+    "16": "icons/classqueue-16.png",
+    "32": "icons/classqueue-32.png",
+    "48": "icons/classqueue-48.png",
+    "128": "icons/classqueue-128.png"
+  },
+  "action": {
+    "default_title": "Open ClassQueue",
+    "default_icon": {
+      "16": "icons/classqueue-16.png",
+      "32": "icons/classqueue-32.png"
+    }
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; connect-src 'self';"
+  },
+  "incognito": "not_allowed"
+}

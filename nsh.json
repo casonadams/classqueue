@@ -1,0 +1,10 @@
+{
+  "name": "ClassQueue",
+  "id": "io.github.casonadams.classqueue",
+  "version": "0.1.0",
+  "build": 1,
+  "rust": ".",
+  "root": "App",
+  "appearance": "dark",
+  "web": { "history": false }
+}
