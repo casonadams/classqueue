@@ -16,6 +16,7 @@ jobs:
       - uses: jdx/mise-action@v3
       - run: mise run check
       - run: node --test tests/*.test.mjs
+      - run: sudo apt-get update && sudo apt-get install -y llvm
       - run: mise run extension
 
   release:
@@ -47,6 +48,7 @@ jobs:
           ref: ${{ needs.release.outputs.tag }}
           persist-credentials: false
       - uses: jdx/mise-action@v3
+      - run: sudo apt-get update && sudo apt-get install -y llvm
       - run: mise run extension
       - run: mise run zip
       - uses: actions/upload-artifact@v4
